@@ -1,3 +1,15 @@
+.env
+.env.*
+secrets/
+*.secret
+*.credentials
+*.key
+*.pem
+*.p12
+*.pfx
+state/**/*.db
+state/**/*.sqlite
+logs/*.log
 __pycache__/
 *.py[cod]
 .pytest_cache/
