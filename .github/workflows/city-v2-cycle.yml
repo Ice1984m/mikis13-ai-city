@@ -1,0 +1,87 @@
+name: AI City V2 Cycle
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ai-city-v2-cycle
+  cancel-in-progress: false
+
+jobs:
+  cycle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare V2 working directory
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          CITY_HOME="$RUNNER_TEMP/ai-city-home"
+          mkdir -p "$CITY_HOME"
+          ln -s "$GITHUB_WORKSPACE" "$CITY_HOME/mikis13-ai-city"
+          echo "HOME=$CITY_HOME" >> "$GITHUB_ENV"
+
+      - name: Validate V2 and council policies
+        run: |
+          set -Eeuo pipefail
+          python tests/test_city.py
+          python tests/test-v14.py
+          python tests/test-v16.py
+          bash -n scripts/*.sh
+
+      - name: Restore recent successful V2 state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          previous_run_id="$(
+            gh run list \
+              --workflow city-v2-cycle.yml \
+              --limit 100 \
+              --json databaseId,conclusion,createdAt \
+              --jq '[.[] | select(.conclusion == "success" and ((.createdAt | fromdateiso8601) > (now - 2592000)))][0].databaseId // empty'
+          )"
+
+          if [ -n "$previous_run_id" ]; then
+            gh run download "$previous_run_id" \
+              --name ai-city-v2-state \
+              --dir "$HOME/mikis13-ai-city"
+            echo "Restored V2 state from run $previous_run_id"
+          else
+            echo "No recent successful V2 state; starting a fresh cycle"
+          fi
+
+      - name: Run V2 development cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: /tmp
+        run: bash scripts/city-evolve.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-city-v2-state
+          path: |
+            reports/
+            state/
+            logs/
+          retention-days: 30
+          if-no-files-found: error
